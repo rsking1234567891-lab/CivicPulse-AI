@@ -1,0 +1,36 @@
+export { clientEnv, getServerEnv, resetServerEnvCache } from "./env";
+export type { ServerEnv } from "./env";
+export {
+  AppError,
+  AuthenticationError,
+  AuthorizationError,
+  buildErrorResponse,
+  ConfigurationError,
+  ConflictError,
+  ExternalServiceError,
+  handleApiError,
+  normalizeError,
+  NotFoundError,
+  RateLimitError,
+  ValidationError,
+} from "./errors";
+export type { ErrorCode } from "./errors";
+export { createModuleLogger, logger } from "./logger";
+export type { LogContext, LogLevel } from "./logger";
+export * from "./auth";
+export {
+  assertDatabaseReady,
+  checkDatabaseConnection,
+  disconnectPrisma,
+  getPrismaClient,
+  isDatabaseConfigured,
+  registerPrismaClient,
+} from "./prisma";
+export { executeDbOperation, translateDatabaseError } from "./db-errors";
+export {
+  createPaginatedResult,
+  generateComplaintNumber,
+  resolvePaginationParams,
+  withTransaction,
+} from "./db";
+export type { DbClient } from "./db";
