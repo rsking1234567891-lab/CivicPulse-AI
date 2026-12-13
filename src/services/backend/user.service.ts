@@ -120,6 +120,7 @@ export class UserService {
             officerProfile: {
               include: {
                 departmentMemberships: {
+                  where: { isActive: true },
                   include: { department: true },
                 },
               },

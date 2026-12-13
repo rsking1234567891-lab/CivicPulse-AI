@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { Menu, ShieldCheck, X } from "lucide-react";
+import type { UserRole } from "@/types";
 import { cn } from "@/utils";
 
 export interface NavItem {
@@ -20,24 +21,98 @@ const DEFAULT_NAV_ITEMS: readonly NavItem[] = [
   { label: "Admin Login", href: "/login/admin" },
 ];
 
-export interface NavbarProps {
-  items?: readonly NavItem[];
+export function getNavbarItemsForRole(role: UserRole): readonly NavItem[] {
+  switch (role) {
+    case "ADMIN":
+      return [
+        { label: "Dashboard", href: "/dashboard/admin" },
+        { label: "Departments", href: "/admin/departments" },
+        { label: "Officers", href: "/admin/officers" },
+        { label: "Audit Logs", href: "/admin/audit-logs" },
+        { label: "Complaints", href: "/complaints" },
+      ];
+    case "SUPER_ADMIN":
+      return [
+        { label: "Super Admin", href: "/dashboard/super-admin" },
+        { label: "Departments", href: "/admin/departments" },
+        { label: "Officers", href: "/admin/officers" },
+        { label: "Audit Logs", href: "/admin/audit-logs" },
+        { label: "Complaints", href: "/complaints" },
+      ];
+    case "OFFICER":
+      return [
+        { label: "Officer Desk", href: "/dashboard/officer" },
+        { label: "Complaints", href: "/complaints" },
+        { label: "My Profile", href: "/officer/profile" },
+        {
+          label: "Assigned Departments",
+          href: "/officer/profile#assigned-departments",
+        },
+      ];
+    case "CITIZEN":
+      return [
+        { label: "Dashboard", href: "/dashboard/citizen" },
+        { label: "Submit Complaint", href: "/complaints/new" },
+        { label: "My Complaints", href: "/complaints" },
+      ];
+  }
 }
 
-export function Navbar({ items = DEFAULT_NAV_ITEMS }: NavbarProps) {
+export interface NavbarProps {
+  items?: readonly NavItem[];
+  userRole?: UserRole | null;
+}
+
+export function Navbar({ items, userRole }: NavbarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
+  const [detectedRole, setDetectedRole] = React.useState<UserRole | null>(
+    userRole ?? null
+  );
+
+  React.useEffect(() => {
+    if (userRole !== undefined || items || typeof window === "undefined" || typeof fetch !== "function") {
+      return;
+    }
+
+    let cancelled = false;
+    fetch("/api/auth/me", { credentials: "same-origin" })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const json = (await res.json()) as {
+          success?: boolean;
+          data?: { user?: { role?: UserRole } };
+        };
+        return json?.success ? (json.data?.user?.role ?? null) : null;
+      })
+      .then((role) => {
+        if (!cancelled && role) {
+          setDetectedRole(role);
+        }
+      })
+      .catch(() => {
+        // Ignore unauthenticated/network checks on public shell
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [items, userRole]);
+
+  const effectiveRole = userRole !== undefined ? userRole : detectedRole;
+  const resolvedItems =
+    items ?? (effectiveRole ? getNavbarItemsForRole(effectiveRole) : DEFAULT_NAV_ITEMS);
 
   return (
     <header className="sticky top-0 z-40 border-b border-navy-800/80 bg-navy-900 text-white">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex min-h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
         <Link
           href="/"
-          className="flex items-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 rounded-md"
+          className="flex shrink-0 items-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 rounded-md"
         >
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-cyan-500/15 ring-1 ring-cyan-400/40 text-cyan-400">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-cyan-500/15 ring-1 ring-cyan-400/40 text-cyan-400">
             <ShieldCheck className="h-5 w-5" aria-hidden="true" />
           </span>
-          <span className="flex flex-col">
+          <span className="flex flex-col whitespace-nowrap">
             <span className="text-base font-bold tracking-tight text-white">
               CivicPulse <span className="text-cyan-400">AI</span>
             </span>
@@ -47,13 +122,13 @@ export function Navbar({ items = DEFAULT_NAV_ITEMS }: NavbarProps) {
           </span>
         </Link>
 
-        <nav aria-label="Primary Navigation" className="hidden md:flex items-center gap-1">
-          {items.map((item) => (
+        <nav aria-label="Primary Navigation" className="hidden lg:flex items-center gap-1">
+          {resolvedItems.map((item) => (
             <Link
               key={item.href}
               href={item.href}
               className={cn(
-                "rounded-lg px-3.5 py-2 text-sm font-medium text-grey-200 transition-colors",
+                "whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium text-grey-200 transition-colors",
                 "hover:bg-navy-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
               )}
             >
@@ -62,12 +137,30 @@ export function Navbar({ items = DEFAULT_NAV_ITEMS }: NavbarProps) {
           ))}
         </nav>
 
-        <div className="hidden md:flex items-center gap-3">
+        <div className="hidden lg:flex shrink-0 items-center gap-3">
           <Link
-            href="/register"
-            className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/30 bg-navy-800 px-3.5 py-1.5 text-xs font-semibold text-cyan-400 hover:bg-navy-700 transition-colors"
+            href={
+              effectiveRole === "SUPER_ADMIN"
+                ? "/dashboard/super-admin"
+                : effectiveRole === "ADMIN"
+                  ? "/dashboard/admin"
+                  : effectiveRole === "OFFICER"
+                    ? "/dashboard/officer"
+                    : effectiveRole === "CITIZEN"
+                      ? "/dashboard/citizen"
+                      : "/register"
+            }
+            className="inline-flex whitespace-nowrap items-center gap-1.5 rounded-full border border-cyan-400/30 bg-navy-800 px-3.5 py-1.5 text-xs font-semibold text-cyan-400 hover:bg-navy-700 transition-colors"
           >
-            Citizen Portal
+            {effectiveRole === "SUPER_ADMIN"
+              ? "Super Admin"
+              : effectiveRole === "ADMIN"
+                ? "Admin Portal"
+                : effectiveRole === "OFFICER"
+                  ? "Officer Portal"
+                  : effectiveRole === "CITIZEN"
+                    ? "Citizen Dashboard"
+                    : "Citizen Portal"}
           </Link>
         </div>
 
@@ -76,7 +169,7 @@ export function Navbar({ items = DEFAULT_NAV_ITEMS }: NavbarProps) {
           aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
           aria-expanded={mobileMenuOpen}
           onClick={() => setMobileMenuOpen((prev) => !prev)}
-          className="inline-flex items-center justify-center rounded-lg p-2 text-grey-200 hover:bg-navy-800 hover:text-white md:hidden"
+          className="inline-flex items-center justify-center rounded-lg p-2 text-grey-200 hover:bg-navy-800 hover:text-white lg:hidden"
         >
           {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
         </button>
@@ -85,10 +178,10 @@ export function Navbar({ items = DEFAULT_NAV_ITEMS }: NavbarProps) {
       {mobileMenuOpen ? (
         <nav
           aria-label="Mobile Navigation"
-          className="border-t border-navy-800 bg-navy-950 px-4 py-3 md:hidden"
+          className="border-t border-navy-800 bg-navy-950 px-4 py-3 lg:hidden"
         >
           <ul className="flex flex-col gap-1">
-            {items.map((item) => (
+            {resolvedItems.map((item) => (
               <li key={item.href}>
                 <Link
                   href={item.href}

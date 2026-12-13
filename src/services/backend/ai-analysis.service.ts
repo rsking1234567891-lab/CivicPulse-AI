@@ -688,6 +688,7 @@ export class AIAnalysisService {
               this.db.departmentOfficer.findFirst({
                 where: {
                   departmentId: complaint.departmentId!,
+                  isActive: true,
                   officerProfile: { userId: viewer.id },
                 },
               }),

@@ -13,6 +13,7 @@ import type { ActiveAuthSession } from "@/lib/auth";
 import { ROLE_PERMISSIONS } from "@/features/authentication";
 import type { UserRole as DomainUserRole } from "@/types";
 import { LogoutButton } from "./logout-button";
+import { RoleNavigation } from "./role-navigation";
 
 export interface DashboardShellProps {
   session: ActiveAuthSession;
@@ -63,6 +64,8 @@ export function DashboardShell({
           <LogoutButton className="bg-white text-navy-900 hover:bg-grey-100" />
         </div>
       </div>
+
+      <RoleNavigation role={session.user.role as DomainUserRole} />
 
       <Card>
         <CardHeader>

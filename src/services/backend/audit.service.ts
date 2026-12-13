@@ -1,6 +1,12 @@
 import { z } from "zod";
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
-import { createPaginatedResult, executeDbOperation, getPrismaClient, resolvePaginationParams, type DbClient } from "@/lib";
+import {
+  createPaginatedResult,
+  executeDbOperation,
+  getPrismaClient,
+  resolvePaginationParams,
+  type DbClient,
+} from "@/lib";
 import type { PaginatedResult, PaginationParams } from "@/types";
 
 const recordAuditSchema = z.object({
@@ -15,7 +21,40 @@ const recordAuditSchema = z.object({
   newData: z.unknown().optional(),
 });
 
+export interface AuditLogFilterParams extends Partial<PaginationParams> {
+  action?: string;
+  actorId?: string;
+  entityType?: string;
+  entityId?: string;
+  from?: Date;
+  to?: Date;
+}
+
 export type RecordAuditInput = z.infer<typeof recordAuditSchema>;
+
+const SENSITIVE_AUDIT_KEY_PATTERN =
+  /(password|token|secret|api_?key|authorization|cookie|credential)/i;
+
+function sanitizeAuditPayload(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined || depth > 5) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeAuditPayload(item, depth + 1));
+  }
+  if (typeof value === "object") {
+    const clean: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (SENSITIVE_AUDIT_KEY_PATTERN.test(key)) {
+        clean[key] = "[REDACTED]";
+      } else {
+        clean[key] = sanitizeAuditPayload(entry, depth + 1);
+      }
+    }
+    return clean;
+  }
+  return value;
+}
 
 export class AuditService {
   constructor(private readonly db: PrismaClient = getPrismaClient()) {}
@@ -69,5 +108,66 @@ export class AuditService {
     );
 
     return createPaginatedResult(items, totalItems, page, pageSize);
+  }
+
+  /**
+   * Queries filtered AuditLog records for authorized administrators,
+   * omitting actor PII/credentials and redacting any sensitive keys in JSON snapshots.
+   */
+  async listLogs(filters: AuditLogFilterParams = {}) {
+    const { page, pageSize, skip, take } = resolvePaginationParams(filters);
+    const createdAtFilter: Prisma.DateTimeFilter = {
+      ...(filters.from ? { gte: filters.from } : {}),
+      ...(filters.to ? { lte: filters.to } : {}),
+    };
+
+    const where: Prisma.AuditLogWhereInput = {
+      ...(filters.action ? { action: filters.action.trim() } : {}),
+      ...(filters.actorId ? { actorId: filters.actorId.trim() } : {}),
+      ...(filters.entityType ? { entityType: filters.entityType.trim() } : {}),
+      ...(filters.entityId ? { entityId: filters.entityId.trim() } : {}),
+      ...(filters.from || filters.to ? { createdAt: createdAtFilter } : {}),
+    };
+
+    const [rows, totalItems] = await executeDbOperation(
+      () =>
+        Promise.all([
+          this.db.auditLog.findMany({
+            where,
+            orderBy: { createdAt: "desc" },
+            skip,
+            take,
+            select: {
+              id: true,
+              actorId: true,
+              action: true,
+              entityType: true,
+              entityId: true,
+              requestId: true,
+              ipAddress: true,
+              previousData: true,
+              newData: true,
+              createdAt: true,
+              actor: {
+                select: {
+                  id: true,
+                  fullName: true,
+                  role: true,
+                },
+              },
+            },
+          }),
+          this.db.auditLog.count({ where }),
+        ]),
+      "AuditLog"
+    );
+
+    const sanitizedItems = rows.map((row) => ({
+      ...row,
+      previousData: sanitizeAuditPayload(row.previousData),
+      newData: sanitizeAuditPayload(row.newData),
+    }));
+
+    return createPaginatedResult(sanitizedItems, totalItems, page, pageSize);
   }
 }

@@ -488,10 +488,23 @@ export class ComplaintService {
 
         const officer = await tx.user.findUnique({
           where: { id: parsed.officerId },
-          select: { id: true, role: true, isActive: true, fullName: true },
+          select: {
+            id: true,
+            role: true,
+            isActive: true,
+            fullName: true,
+            officerProfile: { select: { isAvailable: true } },
+          },
         });
         if (!officer || !officer.isActive || (officer.role !== "OFFICER" && officer.role !== "ADMIN")) {
           throw new ValidationError("Selected assignee must be an active officer.");
+        }
+        if (
+          officer.role === "OFFICER" &&
+          officer.officerProfile &&
+          !officer.officerProfile.isAvailable
+        ) {
+          throw new ValidationError("Selected officer is currently marked unavailable.");
         }
 
         await tx.complaintAssignment.updateMany({
@@ -737,6 +750,7 @@ export class ComplaintService {
                 this.db.departmentOfficer.findFirst({
                   where: {
                     departmentId: complaint.departmentId!,
+                    isActive: true,
                     officerProfile: { userId: viewer.id },
                   },
                 }),

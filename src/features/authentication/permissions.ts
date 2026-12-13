@@ -8,7 +8,9 @@ export type Permission =
   | "complaint:resolve"
   | "analytics:read"
   | "admin:manage_jurisdiction"
+  | "admin:manage_departments"
   | "admin:manage_officers"
+  | "admin:read_audit_logs"
   | "admin:manage_admins"
   | "system:configure";
 
@@ -25,7 +27,9 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     "complaint:resolve",
     "analytics:read",
     "admin:manage_jurisdiction",
+    "admin:manage_departments",
     "admin:manage_officers",
+    "admin:read_audit_logs",
   ],
   SUPER_ADMIN: [
     "complaint:create",
@@ -35,7 +39,9 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     "complaint:resolve",
     "analytics:read",
     "admin:manage_jurisdiction",
+    "admin:manage_departments",
     "admin:manage_officers",
+    "admin:read_audit_logs",
     "admin:manage_admins",
     "system:configure",
   ],

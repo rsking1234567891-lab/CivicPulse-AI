@@ -18,7 +18,7 @@ export type {
   SuggestDraftTriageOptions,
 } from "./ai-analysis.service";
 export { AuditService } from "./audit.service";
-export type { RecordAuditInput } from "./audit.service";
+export type { AuditLogFilterParams, RecordAuditInput } from "./audit.service";
 export { ComplaintService } from "./complaint.service";
 export type {
   AddComplaintCommentInput,
@@ -45,6 +45,10 @@ export type {
   AssignDepartmentOfficerInput,
   CreateCategoryInput,
   CreateDepartmentInput,
+  DepartmentFilterParams,
+  SetPrimaryDepartmentInput,
+  UnassignDepartmentOfficerInput,
+  UpdateDepartmentInput,
 } from "./department.service";
 export { LocationService } from "./location.service";
 export { NotificationService } from "./notification.service";
@@ -52,6 +56,15 @@ export type {
   CreateNotificationInput,
   UpdateNotificationPreferenceInput,
 } from "./notification.service";
+export { OfficerManagementService } from "./officer.service";
+export type {
+  AdminUpdateOfficerInput,
+  OfficerActorContext,
+  OfficerFilterParams,
+  OfficerSelfUpdateInput,
+  RegisterOfficerInput,
+  SetOfficerActiveStatusInput,
+} from "./officer.service";
 export { UserService } from "./user.service";
 export type {
   CreateSessionInput,

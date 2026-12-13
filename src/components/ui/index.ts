@@ -2,6 +2,10 @@ export { Badge } from "./badge";
 export type { BadgeProps, BadgeVariant } from "./badge";
 export { Button } from "./button";
 export type { ButtonProps, ButtonSize, ButtonVariant } from "./button";
+export { ConfirmDialog } from "./confirm-dialog";
+export type { ConfirmDialogProps } from "./confirm-dialog";
+export { PaginationBar } from "./pagination-bar";
+export type { PaginationBarProps } from "./pagination-bar";
 export {
   Card,
   CardContent,

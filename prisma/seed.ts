@@ -413,20 +413,25 @@ async function main() {
   });
 
   if (officerProfile) {
-    await prisma.departmentOfficer.upsert({
+    const existingMembership = await prisma.departmentOfficer.findFirst({
       where: {
-        departmentId_officerProfileId: {
-          departmentId: roadsDept.id,
-          officerProfileId: officerProfile.id,
-        },
-      },
-      update: {},
-      create: {
         departmentId: roadsDept.id,
         officerProfileId: officerProfile.id,
-        isPrimary: true,
+        isActive: true,
       },
+      select: { id: true },
     });
+
+    if (!existingMembership) {
+      await prisma.departmentOfficer.create({
+        data: {
+          departmentId: roadsDept.id,
+          officerProfileId: officerProfile.id,
+          isPrimary: true,
+          isActive: true,
+        },
+      });
+    }
   }
 
   console.info("CivicPulse AI development seed completed.", {
