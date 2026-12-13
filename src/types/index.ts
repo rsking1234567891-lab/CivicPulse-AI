@@ -12,6 +12,7 @@ export type UserRole =
 
 export type ComplaintStatus =
   | "SUBMITTED"
+  | "UNDER_REVIEW"
   | "UNDER_VERIFICATION"
   | "VERIFIED"
   | "ASSIGNED"

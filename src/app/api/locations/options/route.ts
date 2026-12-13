@@ -23,6 +23,34 @@ export async function GET(request: Request): Promise<NextResponse> {
               orderBy: { name: "asc" },
               select: { id: true, code: true, name: true },
             },
+            municipalities: {
+              orderBy: { name: "asc" },
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                type: true,
+                cityId: true,
+                wards: {
+                  orderBy: [{ wardNumber: "asc" }, { name: "asc" }],
+                  select: {
+                    id: true,
+                    code: true,
+                    name: true,
+                    wardNumber: true,
+                    localities: {
+                      orderBy: { name: "asc" },
+                      select: {
+                        id: true,
+                        code: true,
+                        name: true,
+                        pinCode: true,
+                      },
+                    },
+                  },
+                },
+              },
+            },
           },
         },
       },

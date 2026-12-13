@@ -36,6 +36,7 @@ enum LocalBodyType {
 
 enum ComplaintStatus {
   SUBMITTED
+  UNDER_REVIEW
   UNDER_VERIFICATION
   VERIFIED
   ASSIGNED
@@ -377,6 +378,7 @@ model Complaint {
   notifications             Notification[]
 
   @@index([status, priority, submittedAt])
+  @@index([categoryId, stateId, districtId, submittedAt])
   @@index([citizenId, submittedAt])
   @@index([departmentId, status])
   @@index([assignedOfficerId, status])
@@ -385,6 +387,12 @@ model Complaint {
   @@index([localityId])
   @@index([pinCode])
   @@index([latitude, longitude])
+}
+
+model ComplaintSequence {
+  year       Int      @id
+  lastNumber Int      @default(0)
+  updatedAt  DateTime @updatedAt
 }
 
 model ComplaintMedia {

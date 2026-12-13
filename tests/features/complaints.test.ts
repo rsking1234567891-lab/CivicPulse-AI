@@ -30,9 +30,11 @@ describe("Complaint domain contracts", () => {
   });
 
   it("enforces valid complaint lifecycle transitions", () => {
+    expect(canTransitionComplaintStatus("SUBMITTED", "UNDER_REVIEW")).toBe(true);
     expect(canTransitionComplaintStatus("SUBMITTED", "UNDER_VERIFICATION")).toBe(true);
     expect(canTransitionComplaintStatus("SUBMITTED", "RESOLVED")).toBe(false);
     expect(canTransitionComplaintStatus("IN_PROGRESS", "RESOLVED")).toBe(true);
+    expect(canTransitionComplaintStatus("RESOLVED", "REOPENED")).toBe(true);
     expect(canTransitionComplaintStatus("REJECTED", "IN_PROGRESS")).toBe(false);
   });
 });

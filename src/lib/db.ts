@@ -69,6 +69,13 @@ export async function withTransaction<T>(
   );
 }
 
+export function formatSequentialComplaintNumber(
+  year: number,
+  sequenceNumber: number
+): string {
+  return `CP-${year}-${String(sequenceNumber).padStart(6, "0")}`;
+}
+
 /**
  * Generates a deterministic, human-readable India-wide complaint ticket identifier.
  * Format: CP-YYYYMMDD-XXXXXX

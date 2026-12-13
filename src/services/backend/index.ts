@@ -18,10 +18,20 @@ export type {
   AddComplaintMediaInput,
   AssignComplaintInput,
   ComplaintFilterParams,
+  ComplaintViewer,
   CreateComplaintServiceInput,
   SubmitComplaintFeedbackInput,
   TransitionComplaintStatusInput,
 } from "./complaint.service";
+export {
+  computeTextSimilarity,
+  DuplicateDetectionService,
+  haversineDistanceKm,
+} from "./duplicate-detection.service";
+export type {
+  DuplicateCandidateInput,
+  DuplicateMatchResult,
+} from "./duplicate-detection.service";
 export { DepartmentService } from "./department.service";
 export type {
   AssignDepartmentOfficerInput,

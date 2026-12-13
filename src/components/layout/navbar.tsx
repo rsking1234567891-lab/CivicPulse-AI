@@ -13,7 +13,8 @@ export interface NavItem {
 
 const DEFAULT_NAV_ITEMS: readonly NavItem[] = [
   { label: "Overview", href: "/" },
-  { label: "Register", href: "/register" },
+  { label: "Submit Complaint", href: "/complaints/new" },
+  { label: "My Complaints", href: "/complaints" },
   { label: "Citizen Login", href: "/login" },
   { label: "Officer Login", href: "/login/officer" },
   { label: "Admin Login", href: "/login/admin" },

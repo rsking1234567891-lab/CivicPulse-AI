@@ -7,11 +7,13 @@ import type {
   MediaType,
   Prisma,
   PrismaClient,
+  UserRole,
 } from "@/generated/prisma/client";
 import {
+  AuthorizationError,
   createPaginatedResult,
   executeDbOperation,
-  generateComplaintNumber,
+  formatSequentialComplaintNumber,
   getPrismaClient,
   NotFoundError,
   resolvePaginationParams,
@@ -23,10 +25,18 @@ import type {
   PaginationParams,
 } from "@/types";
 import { AuditService } from "./audit.service";
+import {
+  DuplicateDetectionService,
+  type DuplicateMatchResult,
+} from "./duplicate-detection.service";
 
 const createComplaintServiceSchema = z.object({
-  title: z.string().trim().min(5).max(160),
-  description: z.string().trim().min(15).max(4000),
+  title: z.string().trim().min(5, "Title must be at least 5 characters").max(160),
+  description: z
+    .string()
+    .trim()
+    .min(15, "Description must be at least 15 characters")
+    .max(4000),
   categoryId: z.string().min(1),
   citizenId: z.string().min(1),
   priority: z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"]).optional(),
@@ -50,6 +60,7 @@ const transitionStatusSchema = z.object({
   complaintId: z.string().min(1),
   newStatus: z.enum([
     "SUBMITTED",
+    "UNDER_REVIEW",
     "UNDER_VERIFICATION",
     "VERIFIED",
     "ASSIGNED",
@@ -72,13 +83,14 @@ const assignComplaintSchema = z.object({
 });
 
 const addMediaSchema = z.object({
+  id: z.string().min(1).optional(),
   complaintId: z.string().min(1),
   uploadedById: z.string().min(1),
   mediaType: z.enum(["IMAGE", "VIDEO", "DOCUMENT"]),
   purpose: z
     .enum(["SUBMISSION_EVIDENCE", "PROGRESS_UPDATE", "RESOLUTION_EVIDENCE"])
     .default("SUBMISSION_EVIDENCE"),
-  fileUrl: z.string().url(),
+  fileUrl: z.string().min(1),
   storageKey: z.string().trim().min(1).max(300).optional(),
   mimeType: z.string().trim().min(3).max(120),
   fileSizeBytes: z.number().int().positive().max(104_857_600).optional(),
@@ -103,6 +115,7 @@ const submitFeedbackSchema = z.object({
 export interface ComplaintFilterParams extends Partial<PaginationParams> {
   status?: ComplaintStatus;
   priority?: ComplaintPriority;
+  categoryId?: string;
   stateId?: string;
   districtId?: string;
   cityId?: string;
@@ -111,6 +124,12 @@ export interface ComplaintFilterParams extends Partial<PaginationParams> {
   citizenId?: string;
   assignedOfficerId?: string;
   pinCode?: string;
+  search?: string;
+}
+
+export interface ComplaintViewer {
+  id: string;
+  role: UserRole;
 }
 
 export type CreateComplaintServiceInput = z.input<typeof createComplaintServiceSchema>;
@@ -122,13 +141,16 @@ export type SubmitComplaintFeedbackInput = z.input<typeof submitFeedbackSchema>;
 
 export class ComplaintService {
   private readonly auditService: AuditService;
+  private readonly duplicateService: DuplicateDetectionService;
 
   constructor(private readonly db: PrismaClient = getPrismaClient()) {
     this.auditService = new AuditService(db);
+    this.duplicateService = new DuplicateDetectionService(db);
   }
 
   /**
-   * Creates a complaint and its immutable initial SUBMITTED status history record atomically.
+   * Creates a complaint with a sequential reference number (CP-YYYY-NNNNNN),
+   * initial SUBMITTED history record, duplicate detection check, and notification.
    */
   async createComplaint(input: CreateComplaintServiceInput) {
     const parsed = createComplaintServiceSchema.parse(input);
@@ -138,18 +160,109 @@ export class ComplaintService {
         const category = await tx.complaintCategory.findUnique({
           where: { id: parsed.categoryId },
         });
-        if (!category) {
+        if (!category || !category.isActive) {
           throw new NotFoundError("ComplaintCategory");
         }
 
+        // Validate hierarchical administrative links when provided
+        const district = await tx.district.findFirst({
+          where: { id: parsed.districtId, stateId: parsed.stateId },
+        });
+        if (!district) {
+          throw new ValidationError(
+            "Selected district does not belong to the selected state."
+          );
+        }
+
+        if (parsed.cityId) {
+          const city = await tx.city.findFirst({
+            where: { id: parsed.cityId, districtId: district.id },
+          });
+          if (!city) {
+            throw new ValidationError(
+              "Selected city does not belong to the selected district."
+            );
+          }
+        }
+
+        if (parsed.municipalityId) {
+          const municipality = await tx.municipality.findFirst({
+            where: { id: parsed.municipalityId, districtId: district.id },
+          });
+          if (!municipality) {
+            throw new ValidationError(
+              "Selected municipality does not belong to the selected district."
+            );
+          }
+        }
+
+        if (parsed.wardId) {
+          const ward = await tx.ward.findFirst({
+            where: {
+              id: parsed.wardId,
+              ...(parsed.municipalityId
+                ? { municipalityId: parsed.municipalityId }
+                : {}),
+            },
+          });
+          if (!ward) {
+            throw new ValidationError(
+              "Selected ward does not belong to the selected municipality."
+            );
+          }
+        }
+
+        if (parsed.localityId) {
+          const locality = await tx.locality.findFirst({
+            where: {
+              id: parsed.localityId,
+              ...(parsed.wardId ? { wardId: parsed.wardId } : {}),
+            },
+          });
+          if (!locality) {
+            throw new ValidationError(
+              "Selected locality does not belong to the selected ward."
+            );
+          }
+        }
+
         const now = new Date();
+        const year = now.getUTCFullYear();
+        const sequence = await tx.complaintSequence.upsert({
+          where: { year },
+          create: { year, lastNumber: 1 },
+          update: { lastNumber: { increment: 1 } },
+        });
+        const complaintNumber = formatSequentialComplaintNumber(
+          year,
+          sequence.lastNumber
+        );
+
         const slaDueAt = new Date(
           now.getTime() + category.defaultSlaHours * 60 * 60 * 1000
         );
 
+        const potentialDuplicates: DuplicateMatchResult[] =
+          await this.duplicateService.findPotentialDuplicates(
+            {
+              title: parsed.title,
+              description: parsed.description,
+              categoryId: category.id,
+              stateId: parsed.stateId,
+              districtId: parsed.districtId,
+              cityId: parsed.cityId,
+              wardId: parsed.wardId,
+              localityId: parsed.localityId,
+              pinCode: parsed.pinCode,
+              latitude: parsed.latitude,
+              longitude: parsed.longitude,
+            },
+            tx
+          );
+
         const complaint = await tx.complaint.create({
           data: {
-            complaintNumber: generateComplaintNumber(now),
+            complaintNumber,
             title: parsed.title,
             description: parsed.description,
             categoryId: category.id,
@@ -187,6 +300,26 @@ export class ComplaintService {
           },
         });
 
+        if (potentialDuplicates.length > 0) {
+          await this.duplicateService.recordPotentialDuplicates(
+            complaint.id,
+            potentialDuplicates,
+            tx
+          );
+        }
+
+        await tx.notification.create({
+          data: {
+            userId: parsed.citizenId,
+            complaintId: complaint.id,
+            channel: "IN_APP",
+            status: "SENT",
+            title: `Complaint ${complaint.complaintNumber} Submitted`,
+            message: `Your complaint "${complaint.title}" has been registered and routed to ${complaint.department?.name ?? "Civic Administration"}.`,
+            sentAt: now,
+          },
+        });
+
         await this.auditService.record(
           {
             actorId: parsed.citizenId,
@@ -197,12 +330,16 @@ export class ComplaintService {
               complaintNumber: complaint.complaintNumber,
               status: complaint.status,
               priority: complaint.priority,
+              duplicateMatchesCount: potentialDuplicates.length,
             },
           },
           tx
         );
 
-        return complaint;
+        return {
+          ...complaint,
+          potentialDuplicates,
+        };
       },
       this.db,
       "Complaint"
@@ -233,11 +370,12 @@ export class ComplaintService {
           );
         }
 
+        const now = new Date();
         const updated = await tx.complaint.update({
           where: { id: existing.id },
           data: {
             status: parsed.newStatus as ComplaintStatus,
-            resolvedAt: parsed.newStatus === "RESOLVED" ? new Date() : existing.resolvedAt,
+            resolvedAt: parsed.newStatus === "RESOLVED" ? now : existing.resolvedAt,
           },
         });
 
@@ -249,6 +387,18 @@ export class ComplaintService {
             newStatus: parsed.newStatus as ComplaintStatus,
             reason: parsed.reason,
             metadata: parsed.metadata as Prisma.InputJsonValue | undefined,
+          },
+        });
+
+        await tx.notification.create({
+          data: {
+            userId: existing.citizenId,
+            complaintId: existing.id,
+            channel: "IN_APP",
+            status: "SENT",
+            title: `Complaint ${existing.complaintNumber} Updated`,
+            message: `Status changed from ${existing.status} to ${parsed.newStatus}${parsed.reason ? `: ${parsed.reason}` : "."}`,
+            sentAt: now,
           },
         });
 
@@ -281,6 +431,14 @@ export class ComplaintService {
         });
         if (!complaint) {
           throw new NotFoundError("Complaint");
+        }
+
+        const officer = await tx.user.findUnique({
+          where: { id: parsed.officerId },
+          select: { id: true, role: true, isActive: true, fullName: true },
+        });
+        if (!officer || !officer.isActive || (officer.role !== "OFFICER" && officer.role !== "ADMIN")) {
+          throw new ValidationError("Selected assignee must be an active officer.");
         }
 
         await tx.complaintAssignment.updateMany({
@@ -318,10 +476,22 @@ export class ComplaintService {
               changedById: parsed.assignedById,
               previousStatus: complaint.status,
               newStatus: "ASSIGNED",
-              reason: parsed.notes ?? "Assigned to department officer",
+              reason: parsed.notes ?? `Assigned to ${officer.fullName}`,
             },
           });
         }
+
+        await tx.notification.create({
+          data: {
+            userId: complaint.citizenId,
+            complaintId: complaint.id,
+            channel: "IN_APP",
+            status: "SENT",
+            title: `Officer Assigned to ${complaint.complaintNumber}`,
+            message: `Your complaint has been assigned to ${officer.fullName}.`,
+            sentAt: new Date(),
+          },
+        });
 
         await this.auditService.record(
           {
@@ -350,6 +520,7 @@ export class ComplaintService {
       () =>
         this.db.complaintMedia.create({
           data: {
+            ...(parsed.id ? { id: parsed.id } : {}),
             complaintId: parsed.complaintId,
             uploadedById: parsed.uploadedById,
             mediaType: parsed.mediaType as MediaType,
@@ -419,12 +590,48 @@ export class ComplaintService {
             ward: true,
             locality: true,
             citizen: { select: { id: true, fullName: true, email: true } },
-            assignedOfficer: { select: { id: true, fullName: true, email: true } },
+            assignedOfficer: {
+              select: {
+                id: true,
+                fullName: true,
+                officerProfile: {
+                  select: {
+                    designation: true,
+                    jurisdictionLevel: true,
+                    employeeCode: true,
+                  },
+                },
+              },
+            },
             media: { orderBy: { createdAt: "asc" } },
-            statusHistory: { orderBy: { changedAt: "asc" } },
-            comments: { orderBy: { createdAt: "asc" } },
+            statusHistory: {
+              orderBy: { changedAt: "asc" },
+              include: {
+                changedBy: { select: { id: true, fullName: true, role: true } },
+              },
+            },
+            comments: {
+              orderBy: { createdAt: "asc" },
+              include: {
+                author: { select: { id: true, fullName: true, role: true } },
+              },
+            },
             feedback: true,
             aiAnalyses: { orderBy: { analyzedAt: "desc" } },
+            duplicateChecksAsSource: {
+              orderBy: { similarityScore: "desc" },
+              include: {
+                duplicateComplaint: {
+                  select: {
+                    id: true,
+                    complaintNumber: true,
+                    title: true,
+                    status: true,
+                    submittedAt: true,
+                  },
+                },
+              },
+            },
           },
         }),
       "Complaint"
@@ -437,11 +644,81 @@ export class ComplaintService {
     return complaint;
   }
 
+  /**
+   * Fetches a complaint while strictly enforcing ownership and RBAC authorization.
+   */
+  async getForViewer(complaintId: string, viewer: ComplaintViewer) {
+    const complaint = await this.getById(complaintId);
+
+    if (viewer.role === "CITIZEN") {
+      if (complaint.citizenId !== viewer.id) {
+        throw new AuthorizationError(
+          "You are not authorized to view another citizen's complaint."
+        );
+      }
+
+      return {
+        ...complaint,
+        comments: complaint.comments.filter((c) => !c.isInternal),
+      };
+    }
+
+    if (viewer.role === "OFFICER") {
+      if (complaint.assignedOfficerId !== viewer.id) {
+        const officerMembership = complaint.departmentId
+          ? await executeDbOperation(
+              () =>
+                this.db.departmentOfficer.findFirst({
+                  where: {
+                    departmentId: complaint.departmentId!,
+                    officerProfile: { userId: viewer.id },
+                  },
+                }),
+              "DepartmentOfficer"
+            )
+          : null;
+
+        if (!officerMembership) {
+          throw new AuthorizationError(
+            "You are not authorized to access complaints outside your assigned department."
+          );
+        }
+      }
+    }
+
+    return complaint;
+  }
+
+  async getMediaForViewer(
+    complaintId: string,
+    mediaId: string,
+    viewer: ComplaintViewer
+  ) {
+    await this.getForViewer(complaintId, viewer);
+
+    const media = await executeDbOperation(
+      () =>
+        this.db.complaintMedia.findFirst({
+          where: { id: mediaId, complaintId },
+        }),
+      "ComplaintMedia"
+    );
+
+    if (!media) {
+      throw new NotFoundError("ComplaintMedia");
+    }
+
+    return media;
+  }
+
   async list(filters: ComplaintFilterParams = {}) {
     const { page, pageSize, skip, take } = resolvePaginationParams(filters);
+    const trimmedSearch = filters.search?.trim();
+
     const where: Prisma.ComplaintWhereInput = {
       ...(filters.status ? { status: filters.status } : {}),
       ...(filters.priority ? { priority: filters.priority } : {}),
+      ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
       ...(filters.stateId ? { stateId: filters.stateId } : {}),
       ...(filters.districtId ? { districtId: filters.districtId } : {}),
       ...(filters.cityId ? { cityId: filters.cityId } : {}),
@@ -452,6 +729,14 @@ export class ComplaintService {
         ? { assignedOfficerId: filters.assignedOfficerId }
         : {}),
       ...(filters.pinCode ? { pinCode: filters.pinCode } : {}),
+      ...(trimmedSearch
+        ? {
+            OR: [
+              { complaintNumber: { contains: trimmedSearch, mode: "insensitive" } },
+              { title: { contains: trimmedSearch, mode: "insensitive" } },
+            ],
+          }
+        : {}),
     };
 
     const [items, totalItems] = await executeDbOperation(
@@ -467,6 +752,9 @@ export class ComplaintService {
               department: { select: { id: true, code: true, name: true } },
               state: { select: { id: true, code: true, name: true } },
               district: { select: { id: true, code: true, name: true } },
+              ward: { select: { id: true, code: true, name: true } },
+              assignedOfficer: { select: { id: true, fullName: true } },
+              _count: { select: { media: true, statusHistory: true } },
             },
           }),
           this.db.complaint.count({ where }),

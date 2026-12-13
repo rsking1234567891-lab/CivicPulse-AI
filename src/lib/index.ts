@@ -29,6 +29,7 @@ export {
 export { executeDbOperation, translateDatabaseError } from "./db-errors";
 export {
   createPaginatedResult,
+  formatSequentialComplaintNumber,
   generateComplaintNumber,
   resolvePaginationParams,
   withTransaction,

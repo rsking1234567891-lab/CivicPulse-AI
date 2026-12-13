@@ -70,8 +70,102 @@ async function main() {
     },
   });
 
-  // 2. Sample Complaint Categories
+  const electricityDept = await prisma.department.upsert({
+    where: { code: "ELECTRICITY_POWER" },
+    update: {},
+    create: {
+      code: "ELECTRICITY_POWER",
+      name: "Electricity & Power Distribution",
+      description: "Power outages, fallen lines, transformer faults, and public feeders.",
+    },
+  });
+
+  const drainageDept = await prisma.department.upsert({
+    where: { code: "DRAINAGE_STORMWATER" },
+    update: {},
+    create: {
+      code: "DRAINAGE_STORMWATER",
+      name: "Stormwater & Drainage",
+      description: "Clogged drains, waterlogging, manhole covers, and culverts.",
+    },
+  });
+
+  const generalCivicDept = await prisma.department.upsert({
+    where: { code: "GENERAL_CIVIC" },
+    update: {},
+    create: {
+      code: "GENERAL_CIVIC",
+      name: "General Civic Administration",
+      description: "Cross-departmental civic grievances and public infrastructure requests.",
+    },
+  });
+
+  // 2. Sample Complaint Categories (all 8 core Module 4 categories + existing aliases preserved)
   const categorySeeds = [
+    {
+      code: "ROAD_DAMAGE",
+      name: "Road Damage",
+      description: "Potholes, damaged asphalt, broken footpaths, and road cave-ins.",
+      departmentId: roadsDept.id,
+      defaultPriority: ComplaintPriority.HIGH,
+      defaultSlaHours: 48,
+    },
+    {
+      code: "WATER_SUPPLY",
+      name: "Water Supply",
+      description: "Water pipeline leakage, low pressure, or contaminated supply.",
+      departmentId: waterDept.id,
+      defaultPriority: ComplaintPriority.CRITICAL,
+      defaultSlaHours: 24,
+    },
+    {
+      code: "ELECTRICITY",
+      name: "Electricity",
+      description: "Power supply disruption, sparking poles, or exposed cables.",
+      departmentId: electricityDept.id,
+      defaultPriority: ComplaintPriority.CRITICAL,
+      defaultSlaHours: 24,
+    },
+    {
+      code: "GARBAGE_COLLECTION",
+      name: "Garbage Collection",
+      description: "Missed garbage collection, overflowing bins, or illegal dumping.",
+      departmentId: wasteDept.id,
+      defaultPriority: ComplaintPriority.MEDIUM,
+      defaultSlaHours: 24,
+    },
+    {
+      code: "DRAINAGE",
+      name: "Drainage",
+      description: "Blocked stormwater drains, sewage overflow, or missing manhole covers.",
+      departmentId: drainageDept.id,
+      defaultPriority: ComplaintPriority.HIGH,
+      defaultSlaHours: 36,
+    },
+    {
+      code: "STREET_LIGHTS",
+      name: "Street Lights",
+      description: "Non-functional street lamps, flickering poles, or dark stretches.",
+      departmentId: lightingDept.id,
+      defaultPriority: ComplaintPriority.MEDIUM,
+      defaultSlaHours: 48,
+    },
+    {
+      code: "PUBLIC_SANITATION",
+      name: "Public Sanitation",
+      description: "Public toilet hygiene, street sanitation, and vector control.",
+      departmentId: waterDept.id,
+      defaultPriority: ComplaintPriority.HIGH,
+      defaultSlaHours: 36,
+    },
+    {
+      code: "OTHER_PUBLIC_ISSUES",
+      name: "Other Public Issues",
+      description: "Other municipal or public safety issues requiring civic attention.",
+      departmentId: generalCivicDept.id,
+      defaultPriority: ComplaintPriority.LOW,
+      defaultSlaHours: 72,
+    },
     {
       code: "POTHOLE_REPAIR",
       name: "Pothole & Road Surface Damage",
@@ -92,13 +186,6 @@ async function main() {
       departmentId: lightingDept.id,
       defaultPriority: ComplaintPriority.MEDIUM,
       defaultSlaHours: 48,
-    },
-    {
-      code: "GARBAGE_COLLECTION",
-      name: "Missed Garbage Collection",
-      departmentId: wasteDept.id,
-      defaultPriority: ComplaintPriority.MEDIUM,
-      defaultSlaHours: 24,
     },
   ];
 
@@ -141,13 +228,67 @@ async function main() {
     },
   });
 
-  await prisma.district.upsert({
+  const mumbaiDistrict = await prisma.district.upsert({
     where: { code: "MH-MUM" },
     update: {},
     create: {
       code: "MH-MUM",
       name: "Mumbai Suburban",
       stateId: maharashtra.id,
+    },
+  });
+
+  const mumbaiCity = await prisma.city.upsert({
+    where: { code: "MH-MUM-CITY" },
+    update: {},
+    create: {
+      code: "MH-MUM-CITY",
+      name: "Mumbai",
+      districtId: mumbaiDistrict.id,
+    },
+  });
+
+  const mumbaiCorp = await prisma.municipality.upsert({
+    where: { code: "MH-MUM-MC-DEV" },
+    update: {},
+    create: {
+      code: "MH-MUM-MC-DEV",
+      name: "Mumbai Civic Test Corporation",
+      type: LocalBodyType.MUNICIPAL_CORPORATION,
+      districtId: mumbaiDistrict.id,
+      cityId: mumbaiCity.id,
+    },
+  });
+
+  const mumbaiWard = await prisma.ward.upsert({
+    where: {
+      municipalityId_code: {
+        municipalityId: mumbaiCorp.id,
+        code: "WARD-MUM-001",
+      },
+    },
+    update: {},
+    create: {
+      code: "WARD-MUM-001",
+      name: "Andheri Test Ward",
+      wardNumber: 1,
+      municipalityId: mumbaiCorp.id,
+    },
+  });
+
+  await prisma.locality.upsert({
+    where: {
+      wardId_code: {
+        wardId: mumbaiWard.id,
+        code: "LOC-MUM-400053",
+      },
+    },
+    update: {},
+    create: {
+      code: "LOC-MUM-400053",
+      name: "Andheri West Test Sector",
+      pinCode: "400053",
+      wardId: mumbaiWard.id,
     },
   });
 
