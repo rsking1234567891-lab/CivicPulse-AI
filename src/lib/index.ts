@@ -1,3 +1,11 @@
+export {
+  AI_RATE_LIMITS,
+  enforceAiRateLimit,
+  parseValidatedJsonBody,
+  sanitizeAiAnalysisResponse,
+  throwSafeAiUnavailableError,
+} from "./ai-api";
+export type { AiEndpointScope } from "./ai-api";
 export { clientEnv, getServerEnv, resetServerEnvCache } from "./env";
 export type { ServerEnv } from "./env";
 export {

@@ -6,9 +6,16 @@ export type {
 } from "./auth.service";
 export { AIAnalysisService } from "./ai-analysis.service";
 export type {
+  AIViewerContext,
+  AnalyzeComplaintOptions,
+  AnalyzeComplaintOutcome,
   CreateAIRecommendationInput,
+  DraftTriageOutcome,
   RecordAIAnalysisInput,
   RecordDuplicateInput,
+  ReviewRecommendationInput,
+  SuggestDraftTriageInput,
+  SuggestDraftTriageOptions,
 } from "./ai-analysis.service";
 export { AuditService } from "./audit.service";
 export type { RecordAuditInput } from "./audit.service";
@@ -18,6 +25,7 @@ export type {
   AddComplaintMediaInput,
   AssignComplaintInput,
   ComplaintFilterParams,
+  ComplaintServiceOptions,
   ComplaintViewer,
   CreateComplaintServiceInput,
   SubmitComplaintFeedbackInput,

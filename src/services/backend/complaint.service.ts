@@ -11,6 +11,7 @@ import type {
 } from "@/generated/prisma/client";
 import {
   AuthorizationError,
+  createModuleLogger,
   createPaginatedResult,
   executeDbOperation,
   formatSequentialComplaintNumber,
@@ -20,15 +21,22 @@ import {
   ValidationError,
   withTransaction,
 } from "@/lib";
+import type { AiTriageProvider, GeminiAiProviderOptions } from "@/services/ai";
 import type {
   ComplaintStatus as DomainComplaintStatus,
   PaginationParams,
 } from "@/types";
+import {
+  AIAnalysisService,
+  type AnalyzeComplaintOutcome,
+} from "./ai-analysis.service";
 import { AuditService } from "./audit.service";
 import {
   DuplicateDetectionService,
   type DuplicateMatchResult,
 } from "./duplicate-detection.service";
+
+const complaintLogger = createModuleLogger("services.backend.complaint");
 
 const createComplaintServiceSchema = z.object({
   title: z.string().trim().min(5, "Title must be at least 5 characters").max(160),
@@ -139,23 +147,35 @@ export type AddComplaintMediaInput = z.input<typeof addMediaSchema>;
 export type AddComplaintCommentInput = z.input<typeof addCommentSchema>;
 export type SubmitComplaintFeedbackInput = z.input<typeof submitFeedbackSchema>;
 
+export interface ComplaintServiceOptions {
+  enableAutoAiAnalysis?: boolean;
+  aiProvider?: AiTriageProvider | null;
+  aiProviderOptions?: GeminiAiProviderOptions;
+}
+
 export class ComplaintService {
   private readonly auditService: AuditService;
   private readonly duplicateService: DuplicateDetectionService;
+  private readonly aiAnalysisService: AIAnalysisService;
 
-  constructor(private readonly db: PrismaClient = getPrismaClient()) {
+  constructor(
+    private readonly db: PrismaClient = getPrismaClient(),
+    private readonly options: ComplaintServiceOptions = {}
+  ) {
     this.auditService = new AuditService(db);
     this.duplicateService = new DuplicateDetectionService(db);
+    this.aiAnalysisService = new AIAnalysisService(db);
   }
 
   /**
    * Creates a complaint with a sequential reference number (CP-YYYY-NNNNNN),
-   * initial SUBMITTED history record, duplicate detection check, and notification.
+   * initial SUBMITTED history record, duplicate detection check, and notification,
+   * then runs non-fatal post-commit AI triage analysis.
    */
   async createComplaint(input: CreateComplaintServiceInput) {
     const parsed = createComplaintServiceSchema.parse(input);
 
-    return withTransaction(
+    const created = await withTransaction(
       async (tx) => {
         const category = await tx.complaintCategory.findUnique({
           where: { id: parsed.categoryId },
@@ -344,6 +364,39 @@ export class ComplaintService {
       this.db,
       "Complaint"
     );
+
+    let aiTriage: AnalyzeComplaintOutcome = {
+      analyzed: false,
+      status: "disabled",
+      code: "AI_DISABLED",
+      message: "Automatic AI complaint analysis is disabled.",
+    };
+
+    if (this.options.enableAutoAiAnalysis !== false) {
+      try {
+        aiTriage = await this.aiAnalysisService.analyzeComplaint(created.id, {
+          triggeredById: parsed.citizenId,
+          provider: this.options.aiProvider,
+          providerOptions: this.options.aiProviderOptions,
+        });
+      } catch (error) {
+        complaintLogger.warn("Post-submission AI analysis failed without blocking registration", {
+          complaintId: created.id,
+          error,
+        });
+        aiTriage = {
+          analyzed: false,
+          status: "unavailable",
+          code: "EXTERNAL_SERVICE_ERROR",
+          message: "AI complaint analysis failed after registration.",
+        };
+      }
+    }
+
+    return {
+      ...created,
+      aiTriage,
+    };
   }
 
   /**
@@ -618,6 +671,14 @@ export class ComplaintService {
             },
             feedback: true,
             aiAnalyses: { orderBy: { analyzedAt: "desc" } },
+            aiRecommendations: {
+              orderBy: { createdAt: "desc" },
+              include: {
+                recommendedDepartment: {
+                  select: { id: true, code: true, name: true },
+                },
+              },
+            },
             duplicateChecksAsSource: {
               orderBy: { similarityScore: "desc" },
               include: {
@@ -660,6 +721,11 @@ export class ComplaintService {
       return {
         ...complaint,
         comments: complaint.comments.filter((c) => !c.isInternal),
+        aiAnalyses: complaint.aiAnalyses.map((entry) => ({
+          ...entry,
+          rawPayload: null,
+        })),
+        aiRecommendations: [],
       };
     }
 

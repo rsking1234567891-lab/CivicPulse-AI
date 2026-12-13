@@ -9,6 +9,7 @@ import {
   ImagePlus,
   LocateFixed,
   Send,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import {
@@ -25,6 +26,9 @@ import {
   Textarea,
 } from "@/components/ui";
 import { useDebounce } from "@/hooks";
+import type { ComplaintPriority } from "@/types";
+import { formatConfidencePercent } from "./ai-formatters";
+import { ComplaintPriorityBadge } from "./status-badge";
 
 interface CategoryOption {
   id: string;
@@ -95,6 +99,18 @@ interface SelectedImage {
   previewUrl: string;
 }
 
+interface DraftAiSuggestion {
+  suggestedCategoryCode: string;
+  suggestedCategoryName: string | null;
+  suggestedDepartmentCode: string;
+  suggestedDepartmentName: string | null;
+  suggestedPriority: ComplaintPriority;
+  confidenceScore: number;
+  summary: string;
+  keywords: string[];
+  suggestedAction: string;
+}
+
 const ACCEPTED_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024;
 const MAX_IMAGES = 5;
@@ -124,6 +140,12 @@ export function ComplaintForm() {
 
   const [images, setImages] = React.useState<SelectedImage[]>([]);
   const [duplicates, setDuplicates] = React.useState<DuplicatePreview[]>([]);
+  const [aiSuggestion, setAiSuggestion] = React.useState<DraftAiSuggestion | null>(
+    null
+  );
+  const [aiLoading, setAiLoading] = React.useState(false);
+  const [aiError, setAiError] = React.useState<string | null>(null);
+  const [aiApplied, setAiApplied] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({});
@@ -321,6 +343,70 @@ export function ComplaintForm() {
       }
       return prev.filter((_, i) => i !== index);
     });
+  }
+
+  async function handleRequestAiTriage() {
+    setAiError(null);
+
+    if (title.trim().length < 5 || description.trim().length < 15) {
+      setAiError(
+        "Enter a title (min 5 characters) and description (min 15 characters) before requesting AI triage suggestions."
+      );
+      return;
+    }
+
+    setAiLoading(true);
+    setAiApplied(false);
+
+    try {
+      const res = await fetch("/api/ai/analyze-draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          description,
+          categoryHint: selectedCategory?.name,
+          stateCode: selectedState?.code,
+          districtCode: selectedDistrict?.code,
+          addressLine: addressLine || undefined,
+        }),
+      });
+
+      const payload = (await res.json()) as {
+        success: boolean;
+        data?: DraftAiSuggestion;
+        error?: { message: string };
+      };
+
+      if (!res.ok || !payload.success || !payload.data) {
+        setAiError(
+          payload.error?.message ??
+            "AI triage suggestion is currently unavailable. Please select category and priority manually."
+        );
+        return;
+      }
+
+      setAiSuggestion(payload.data);
+    } catch {
+      setAiError(
+        "Unable to reach AI triage service. You can still submit your complaint manually."
+      );
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  function handleApplyAiSuggestion() {
+    if (!aiSuggestion) return;
+
+    const matchedCategory = categories.find(
+      (cat) => cat.code === aiSuggestion.suggestedCategoryCode
+    );
+    if (matchedCategory) {
+      setCategoryId(matchedCategory.id);
+    }
+    setPriority(aiSuggestion.suggestedPriority);
+    setAiApplied(true);
   }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -526,6 +612,119 @@ export function ComplaintForm() {
               required
             />
           </FormField>
+
+          {/* Advisory Draft AI Triage Assistant */}
+          <div className="rounded-xl border border-cyan-500/30 bg-cyan-50/40 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="flex items-center gap-1.5 text-sm font-bold text-navy-900">
+                  <Sparkles className="h-4 w-4 text-cyan-700" />
+                  <span>AI Triage Assistant (Advisory)</span>
+                </h3>
+                <p className="text-xs text-grey-600">
+                  Preview suggested category, department, priority, and next actions from your description. Your selected fields will not change unless you apply the suggestion.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                isLoading={aiLoading}
+                leftIcon={<Sparkles className="h-3.5 w-3.5 text-cyan-700" />}
+                onClick={handleRequestAiTriage}
+              >
+                Get AI Triage Suggestion
+              </Button>
+            </div>
+
+            {aiError ? (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0 text-amber-700 mt-0.5" />
+                <span>{aiError}</span>
+              </div>
+            ) : null}
+
+            {aiSuggestion ? (
+              <div className="rounded-lg border border-grey-200 bg-white p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="navy">
+                      Category:{" "}
+                      {aiSuggestion.suggestedCategoryName ??
+                        aiSuggestion.suggestedCategoryCode}
+                    </Badge>
+                    <Badge variant="neutral">
+                      Dept:{" "}
+                      {aiSuggestion.suggestedDepartmentName ??
+                        aiSuggestion.suggestedDepartmentCode}
+                    </Badge>
+                    <ComplaintPriorityBadge
+                      priority={aiSuggestion.suggestedPriority}
+                    />
+                    <Badge variant="cyan">
+                      {formatConfidencePercent(aiSuggestion.confidenceScore)}{" "}
+                      confidence
+                    </Badge>
+                  </div>
+
+                  {aiApplied ? (
+                    <Badge variant="success">Applied to Form</Badge>
+                  ) : null}
+                </div>
+
+                <div className="space-y-1.5 text-xs text-navy-900">
+                  <p>
+                    <span className="font-semibold text-grey-600">AI Summary:</span>{" "}
+                    {aiSuggestion.summary}
+                  </p>
+                  <p>
+                    <span className="font-semibold text-grey-600">
+                      Suggested Action:
+                    </span>{" "}
+                    {aiSuggestion.suggestedAction}
+                  </p>
+                </div>
+
+                {aiSuggestion.keywords.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {aiSuggestion.keywords.map((kw) => (
+                      <Badge key={kw} variant="neutral">
+                        {kw}
+                      </Badge>
+                    ))}
+                  </div>
+                ) : null}
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="accent"
+                    disabled={aiApplied}
+                    onClick={handleApplyAiSuggestion}
+                  >
+                    {aiApplied
+                      ? "Suggestion Applied"
+                      : "Apply Suggested Category & Priority"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setAiSuggestion(null);
+                      setAiApplied(false);
+                    }}
+                  >
+                    Dismiss
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+          </div>
 
           {/* Potential Duplicate Notice (non-blocking) */}
           {visibleDuplicates.length > 0 ? (

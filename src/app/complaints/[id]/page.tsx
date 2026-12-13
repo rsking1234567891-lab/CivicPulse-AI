@@ -20,14 +20,16 @@ import {
   CardTitle,
   LoadingState,
 } from "@/components/ui";
+import { AIInsightsPanel } from "@/features/complaints/components/ai-insights-panel";
 import { ComplaintDetailActions } from "@/features/complaints/components/complaint-detail-client";
 import {
   ComplaintPriorityBadge,
   ComplaintStatusBadge,
 } from "@/features/complaints/components/status-badge";
-import { AuthorizationError, NotFoundError } from "@/lib";
+import { AuthorizationError, getPrismaClient, NotFoundError } from "@/lib";
 import { requirePageAuth } from "@/lib/auth";
 import { ComplaintService } from "@/services";
+import type { ComplaintPriority } from "@/types";
 import { formatIndianDateTime } from "@/utils";
 
 async function ComplaintDetailContent({
@@ -54,6 +56,61 @@ async function ComplaintDetailContent({
     }
     throw error;
   }
+
+  const prisma = getPrismaClient();
+  const [taxonomyCategories, taxonomyDepartments] = await Promise.all([
+    prisma.complaintCategory.findMany({
+      select: { code: true, name: true },
+    }),
+    prisma.department.findMany({
+      select: { code: true, name: true },
+    }),
+  ]);
+
+  const categoryNames = new Map(
+    taxonomyCategories.map((item) => [item.code, item.name])
+  );
+  const departmentNames = new Map(
+    taxonomyDepartments.map((item) => [item.code, item.name])
+  );
+
+  const sanitizedAnalyses = complaint.aiAnalyses.map((entry) => ({
+    id: entry.id,
+    provider: entry.provider,
+    modelName: entry.modelName,
+    predictedCategoryCode: entry.predictedCategoryCode,
+    predictedCategoryName: entry.predictedCategoryCode
+      ? categoryNames.get(entry.predictedCategoryCode) ?? null
+      : null,
+    predictedDepartmentCode: entry.predictedDepartmentCode,
+    predictedDepartmentName: entry.predictedDepartmentCode
+      ? departmentNames.get(entry.predictedDepartmentCode) ?? null
+      : null,
+    predictedPriority: (entry.predictedPriority as ComplaintPriority | null) ?? null,
+    confidenceScore: entry.confidenceScore,
+    sentimentScore: entry.sentimentScore,
+    summary: entry.summary,
+    keywords: entry.keywords,
+    analyzedAt: entry.analyzedAt.toISOString(),
+  }));
+
+  const serializedRecommendations = complaint.aiRecommendations.map((rec) => ({
+    id: rec.id,
+    recommendedDepartmentId: rec.recommendedDepartmentId,
+    recommendedDepartment: rec.recommendedDepartment
+      ? {
+          id: rec.recommendedDepartment.id,
+          code: rec.recommendedDepartment.code,
+          name: rec.recommendedDepartment.name,
+        }
+      : null,
+    recommendedPriority:
+      (rec.recommendedPriority as ComplaintPriority | null) ?? null,
+    suggestedAction: rec.suggestedAction,
+    confidenceScore: rec.confidenceScore,
+    isAccepted: rec.isAccepted,
+    createdAt: rec.createdAt.toISOString(),
+  }));
 
   const locationParts = [
     complaint.locality?.name,
@@ -183,6 +240,14 @@ async function ComplaintDetailContent({
         currentDepartmentId={complaint.departmentId}
         viewerRole={session.user.role}
         isOwner={complaint.citizenId === session.user.id}
+      />
+
+      {/* AI Triage Insights & Recommendations */}
+      <AIInsightsPanel
+        complaintId={complaint.id}
+        viewerRole={session.user.role}
+        analyses={sanitizedAnalyses}
+        recommendations={serializedRecommendations}
       />
 
       {/* Evidence Gallery */}
