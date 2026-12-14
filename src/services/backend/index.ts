@@ -19,6 +19,14 @@ export type {
 } from "./ai-analysis.service";
 export { AuditService } from "./audit.service";
 export type { AuditLogFilterParams, RecordAuditInput } from "./audit.service";
+export {
+  BootstrapService,
+  SUPER_ADMIN_BOOTSTRAP_LOCK_KEY,
+} from "./bootstrap.service";
+export type {
+  BootstrapSuperAdminInput,
+  BootstrappedSuperAdminResult,
+} from "./bootstrap.service";
 export { ComplaintService } from "./complaint.service";
 export type {
   AddComplaintCommentInput,

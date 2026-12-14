@@ -19,6 +19,13 @@ const serverEnvSchema = z.object({
   AUTH_SECRET: optionalNonEmptyString,
   AUTH_URL: optionalNonEmptyString,
   AUTH_SESSION_TTL_HOURS: z.coerce.number().int().positive().default(24),
+  SUPER_ADMIN_BOOTSTRAP_SECRET: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z
+      .string()
+      .min(32, "SUPER_ADMIN_BOOTSTRAP_SECRET must be at least 32 characters")
+      .optional()
+  ),
 
   NOTIFICATION_EMAIL_PROVIDER: z.enum(["smtp", "none"]).default("smtp"),
   SMTP_HOST: optionalNonEmptyString,
