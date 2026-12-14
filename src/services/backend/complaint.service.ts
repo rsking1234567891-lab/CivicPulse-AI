@@ -22,6 +22,10 @@ import {
   withTransaction,
 } from "@/lib";
 import type { AiTriageProvider, GeminiAiProviderOptions } from "@/services/ai";
+import {
+  NotificationDispatcher,
+  type PreparedEmailDispatch,
+} from "@/services/notifications";
 import type {
   ComplaintStatus as DomainComplaintStatus,
   PaginationParams,
@@ -151,12 +155,14 @@ export interface ComplaintServiceOptions {
   enableAutoAiAnalysis?: boolean;
   aiProvider?: AiTriageProvider | null;
   aiProviderOptions?: GeminiAiProviderOptions;
+  notificationDispatcher?: NotificationDispatcher;
 }
 
 export class ComplaintService {
   private readonly auditService: AuditService;
   private readonly duplicateService: DuplicateDetectionService;
   private readonly aiAnalysisService: AIAnalysisService;
+  private readonly notificationDispatcher: NotificationDispatcher;
 
   constructor(
     private readonly db: PrismaClient = getPrismaClient(),
@@ -164,7 +170,11 @@ export class ComplaintService {
   ) {
     this.auditService = new AuditService(db);
     this.duplicateService = new DuplicateDetectionService(db);
-    this.aiAnalysisService = new AIAnalysisService(db);
+    this.notificationDispatcher =
+      options.notificationDispatcher ?? new NotificationDispatcher(db);
+    this.aiAnalysisService = new AIAnalysisService(db, {
+      notificationDispatcher: this.notificationDispatcher,
+    });
   }
 
   /**
@@ -175,7 +185,7 @@ export class ComplaintService {
   async createComplaint(input: CreateComplaintServiceInput) {
     const parsed = createComplaintServiceSchema.parse(input);
 
-    const created = await withTransaction(
+    const txResult = await withTransaction(
       async (tx) => {
         const category = await tx.complaintCategory.findUnique({
           where: { id: parsed.categoryId },
@@ -328,17 +338,21 @@ export class ComplaintService {
           );
         }
 
-        await tx.notification.create({
-          data: {
+        const notificationPrep =
+          await this.notificationDispatcher.prepareInTransaction(tx, {
             userId: parsed.citizenId,
             complaintId: complaint.id,
-            channel: "IN_APP",
-            status: "SENT",
+            complaintNumber: complaint.complaintNumber,
+            eventType: "COMPLAINT_SUBMITTED",
+            eventKey: `COMPLAINT_SUBMITTED:${complaint.id}:${parsed.citizenId}`,
             title: `Complaint ${complaint.complaintNumber} Submitted`,
             message: `Your complaint "${complaint.title}" has been registered and routed to ${complaint.department?.name ?? "Civic Administration"}.`,
-            sentAt: now,
-          },
-        });
+            channels: ["IN_APP", "EMAIL"],
+            metadata: {
+              status: complaint.status,
+              priority: complaint.priority,
+            },
+          });
 
         await this.auditService.record(
           {
@@ -357,12 +371,21 @@ export class ComplaintService {
         );
 
         return {
-          ...complaint,
-          potentialDuplicates,
+          complaint: {
+            ...complaint,
+            potentialDuplicates,
+          },
+          pendingEmails: notificationPrep.pendingEmails,
         };
       },
       this.db,
       "Complaint"
+    );
+
+    const created = txResult.complaint;
+    await this.dispatchPostCommitEmailsSafely(
+      txResult.pendingEmails,
+      created.id
     );
 
     let aiTriage: AnalyzeComplaintOutcome = {
@@ -405,7 +428,7 @@ export class ComplaintService {
   async transitionStatus(input: TransitionComplaintStatusInput) {
     const parsed = transitionStatusSchema.parse(input);
 
-    return withTransaction(
+    const txResult = await withTransaction(
       async (tx) => {
         const existing = await tx.complaint.findUnique({
           where: { id: parsed.complaintId },
@@ -432,7 +455,7 @@ export class ComplaintService {
           },
         });
 
-        await tx.complaintStatusHistory.create({
+        const statusHistory = await tx.complaintStatusHistory.create({
           data: {
             complaintId: existing.id,
             changedById: parsed.changedById,
@@ -443,17 +466,29 @@ export class ComplaintService {
           },
         });
 
-        await tx.notification.create({
-          data: {
+        const isResolved = parsed.newStatus === "RESOLVED";
+        const eventType = isResolved
+          ? "COMPLAINT_RESOLVED"
+          : "COMPLAINT_STATUS_CHANGED";
+
+        const notificationPrep =
+          await this.notificationDispatcher.prepareInTransaction(tx, {
             userId: existing.citizenId,
             complaintId: existing.id,
-            channel: "IN_APP",
-            status: "SENT",
-            title: `Complaint ${existing.complaintNumber} Updated`,
+            complaintNumber: existing.complaintNumber,
+            eventType,
+            eventKey: `${eventType}:${statusHistory.id}:${existing.citizenId}`,
+            title: isResolved
+              ? `Complaint ${existing.complaintNumber} Resolved`
+              : `Complaint ${existing.complaintNumber} Updated`,
             message: `Status changed from ${existing.status} to ${parsed.newStatus}${parsed.reason ? `: ${parsed.reason}` : "."}`,
-            sentAt: now,
-          },
-        });
+            channels: ["IN_APP", "EMAIL"],
+            metadata: {
+              previousStatus: existing.status,
+              newStatus: parsed.newStatus,
+              statusHistoryId: statusHistory.id,
+            },
+          });
 
         await this.auditService.record(
           {
@@ -467,17 +502,27 @@ export class ComplaintService {
           tx
         );
 
-        return updated;
+        return {
+          updated,
+          pendingEmails: notificationPrep.pendingEmails,
+        };
       },
       this.db,
       "Complaint"
     );
+
+    await this.dispatchPostCommitEmailsSafely(
+      txResult.pendingEmails,
+      txResult.updated.id
+    );
+
+    return txResult.updated;
   }
 
   async assignOfficer(input: AssignComplaintInput) {
     const parsed = assignComplaintSchema.parse(input);
 
-    return withTransaction(
+    const txResult = await withTransaction(
       async (tx) => {
         const complaint = await tx.complaint.findUnique({
           where: { id: parsed.complaintId },
@@ -506,6 +551,8 @@ export class ComplaintService {
         ) {
           throw new ValidationError("Selected officer is currently marked unavailable.");
         }
+
+        const previousOfficerId = complaint.assignedOfficerId;
 
         await tx.complaintAssignment.updateMany({
           where: { complaintId: complaint.id, isActive: true },
@@ -547,17 +594,51 @@ export class ComplaintService {
           });
         }
 
-        await tx.notification.create({
-          data: {
+        const citizenPrep =
+          await this.notificationDispatcher.prepareInTransaction(tx, {
             userId: complaint.citizenId,
             complaintId: complaint.id,
-            channel: "IN_APP",
-            status: "SENT",
+            complaintNumber: complaint.complaintNumber,
+            eventType: "COMPLAINT_ASSIGNED",
+            eventKey: `COMPLAINT_ASSIGNED:${assignment.id}:${complaint.citizenId}`,
             title: `Officer Assigned to ${complaint.complaintNumber}`,
             message: `Your complaint has been assigned to ${officer.fullName}.`,
-            sentAt: new Date(),
-          },
-        });
+            channels: ["IN_APP", "EMAIL"],
+            metadata: {
+              assignmentId: assignment.id,
+              officerId: parsed.officerId,
+              departmentId: parsed.departmentId,
+            },
+          });
+
+        const officerChanged = previousOfficerId !== parsed.officerId;
+        const isReassignment = Boolean(previousOfficerId && officerChanged);
+        const officerEventType = isReassignment
+          ? "COMPLAINT_REASSIGNED"
+          : "COMPLAINT_ASSIGNED_TO_OFFICER";
+
+        const officerPrep = officerChanged
+          ? await this.notificationDispatcher.prepareInTransaction(tx, {
+              userId: parsed.officerId,
+              complaintId: complaint.id,
+              complaintNumber: complaint.complaintNumber,
+              eventType: officerEventType,
+              eventKey: `${officerEventType}:${assignment.id}:${parsed.officerId}`,
+              title: isReassignment
+                ? `Complaint ${complaint.complaintNumber} Reassigned to You`
+                : `New Complaint Assigned: ${complaint.complaintNumber}`,
+              message: isReassignment
+                ? `Complaint "${complaint.title}" has been reassigned to you for resolution.`
+                : `Complaint "${complaint.title}" has been assigned to you for review and action.`,
+              channels: ["IN_APP", "EMAIL"],
+              metadata: {
+                assignmentId: assignment.id,
+                departmentId: parsed.departmentId,
+                priority: complaint.priority,
+                reassigned: isReassignment,
+              },
+            })
+          : { outcomes: [], pendingEmails: [] };
 
         await this.auditService.record(
           {
@@ -568,16 +649,51 @@ export class ComplaintService {
             newData: {
               officerId: parsed.officerId,
               departmentId: parsed.departmentId,
+              reassigned: isReassignment,
             },
           },
           tx
         );
 
-        return { complaint: updatedComplaint, assignment };
+        return {
+          complaint: updatedComplaint,
+          assignment,
+          pendingEmails: [
+            ...citizenPrep.pendingEmails,
+            ...officerPrep.pendingEmails,
+          ],
+        };
       },
       this.db,
       "ComplaintAssignment"
     );
+
+    await this.dispatchPostCommitEmailsSafely(
+      txResult.pendingEmails,
+      txResult.complaint.id
+    );
+
+    return {
+      complaint: txResult.complaint,
+      assignment: txResult.assignment,
+    };
+  }
+
+  private async dispatchPostCommitEmailsSafely(
+    pendingEmails: PreparedEmailDispatch[],
+    complaintId: string
+  ): Promise<void> {
+    if (pendingEmails.length === 0) {
+      return;
+    }
+    try {
+      await this.notificationDispatcher.dispatchPendingEmails(pendingEmails);
+    } catch (error) {
+      complaintLogger.warn("Post-commit email dispatch failed without impacting complaint operation", {
+        complaintId,
+        error,
+      });
+    }
   }
 
   async addMedia(input: AddComplaintMediaInput) {

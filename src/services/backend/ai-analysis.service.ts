@@ -29,6 +29,10 @@ import {
   type GeminiAiProviderOptions,
   type SafeAiTriageOutcome,
 } from "@/services/ai";
+import {
+  NotificationDispatcher,
+  type PreparedEmailDispatch,
+} from "@/services/notifications";
 import type { ComplaintStatus as DomainComplaintStatus } from "@/types";
 import { AuditService } from "./audit.service";
 
@@ -140,11 +144,21 @@ export type DraftTriageOutcome =
       message: string;
     };
 
+export interface AIAnalysisServiceOptions {
+  notificationDispatcher?: NotificationDispatcher;
+}
+
 export class AIAnalysisService {
   private readonly auditService: AuditService;
+  private readonly notificationDispatcher: NotificationDispatcher;
 
-  constructor(private readonly db: PrismaClient = getPrismaClient()) {
+  constructor(
+    private readonly db: PrismaClient = getPrismaClient(),
+    options: AIAnalysisServiceOptions = {}
+  ) {
     this.auditService = new AuditService(db);
+    this.notificationDispatcher =
+      options.notificationDispatcher ?? new NotificationDispatcher(db);
   }
 
   async recordAnalysis(input: RecordAIAnalysisInput, client: DbClient = this.db) {
@@ -452,7 +466,7 @@ export class AIAnalysisService {
       );
     }
 
-    return withTransaction(
+    const txResult = await withTransaction(
       async (tx) => {
         const reviewer = await tx.user.findUnique({
           where: { id: parsed.reviewerId },
@@ -515,13 +529,16 @@ export class AIAnalysisService {
           );
 
           return {
-            recommendation: updatedRecommendation,
-            complaint,
-            appliedChanges: {
-              departmentChanged: false,
-              priorityChanged: false,
-              statusChanged: false,
+            result: {
+              recommendation: updatedRecommendation,
+              complaint,
+              appliedChanges: {
+                departmentChanged: false,
+                priorityChanged: false,
+                statusChanged: false,
+              },
             },
+            pendingEmails: [] as PreparedEmailDispatch[],
           };
         }
 
@@ -627,19 +644,90 @@ export class AIAnalysisService {
           tx
         );
 
+        const pendingEmails: PreparedEmailDispatch[] = [];
+
+        if (statusChanged || priorityChanged || departmentChanged) {
+          const citizenEventType = statusChanged
+            ? "COMPLAINT_STATUS_CHANGED"
+            : "COMPLAINT_PRIORITY_CHANGED";
+          const citizenPrep =
+            await this.notificationDispatcher.prepareInTransaction(tx, {
+              userId: complaint.citizenId,
+              complaintId: complaint.id,
+              complaintNumber: complaint.complaintNumber,
+              eventType: citizenEventType,
+              eventKey: `AI_RECOMMENDATION_CITIZEN:${recommendation.id}:${complaint.citizenId}`,
+              title: statusChanged
+                ? `Complaint ${complaint.complaintNumber} Reviewed`
+                : `Complaint ${complaint.complaintNumber} Updated`,
+              message: `Administrative review updated your complaint${
+                priorityChanged ? ` priority to ${targetPriority}` : ""
+              }${statusChanged ? ` status to ${targetStatus}` : ""}.`,
+              channels: ["IN_APP", "EMAIL"],
+              metadata: {
+                recommendationId: recommendation.id,
+                departmentChanged,
+                priorityChanged,
+                statusChanged,
+              },
+            });
+          pendingEmails.push(...citizenPrep.pendingEmails);
+        }
+
+        if (priorityChanged && complaint.assignedOfficerId) {
+          const officerPrep =
+            await this.notificationDispatcher.prepareInTransaction(tx, {
+              userId: complaint.assignedOfficerId,
+              complaintId: complaint.id,
+              complaintNumber: complaint.complaintNumber,
+              eventType: "COMPLAINT_PRIORITY_CHANGED",
+              eventKey: `AI_RECOMMENDATION_OFFICER:${recommendation.id}:${complaint.assignedOfficerId}`,
+              title: `Priority Updated for ${complaint.complaintNumber}`,
+              message: `Assigned complaint priority was updated from ${complaint.priority} to ${targetPriority}.`,
+              channels: ["IN_APP", "EMAIL"],
+              metadata: {
+                recommendationId: recommendation.id,
+                previousPriority: complaint.priority,
+                newPriority: targetPriority,
+              },
+            });
+          pendingEmails.push(...officerPrep.pendingEmails);
+        }
+
         return {
-          recommendation: updatedRecommendation,
-          complaint: updatedComplaint,
-          appliedChanges: {
-            departmentChanged,
-            priorityChanged,
-            statusChanged,
+          result: {
+            recommendation: updatedRecommendation,
+            complaint: updatedComplaint,
+            appliedChanges: {
+              departmentChanged,
+              priorityChanged,
+              statusChanged,
+            },
           },
+          pendingEmails,
         };
       },
       this.db,
       "AIRecommendation"
     );
+
+    if (txResult.pendingEmails.length > 0) {
+      try {
+        await this.notificationDispatcher.dispatchPendingEmails(
+          txResult.pendingEmails
+        );
+      } catch (error) {
+        aiBackendLogger.warn(
+          "Post-commit recommendation notification email dispatch failed",
+          {
+            complaintId: txResult.result.complaint.id,
+            error,
+          }
+        );
+      }
+    }
+
+    return txResult.result;
   }
 
   private async assertCanRunComplaintAnalysis(

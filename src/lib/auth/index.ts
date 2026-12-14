@@ -1,7 +1,23 @@
 export { assertSameOrigin, extractRequestMeta } from "./csrf";
 export type { RequestMeta } from "./csrf";
-export { clearDevEmailOutbox, getDevEmailOutbox, sendAuthEmail } from "./email";
-export type { DevEmailPreview, SendAuthEmailInput, SendAuthEmailResult } from "./email";
+export {
+  clearDevEmailOutbox,
+  getDevEmailOutbox,
+  isSmtpEmailConfigured,
+  sanitizeEmailErrorCode,
+  sendAuthEmail,
+  sendSmtpEmail,
+} from "./email";
+export type {
+  DevEmailPreview,
+  EmailTransportSender,
+  SendAuthEmailInput,
+  SendAuthEmailResult,
+  SendSmtpEmailInput,
+  SendSmtpEmailOptions,
+  SendSmtpEmailResult,
+  SmtpTransportInfo,
+} from "./email";
 export {
   getDashboardPathForRole,
   requireApiAuth,

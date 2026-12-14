@@ -51,9 +51,15 @@ export type {
   UpdateDepartmentInput,
 } from "./department.service";
 export { LocationService } from "./location.service";
-export { NotificationService } from "./notification.service";
+export {
+  NOTIFICATION_PREFERENCE_SELECT,
+  NOTIFICATION_PUBLIC_SELECT,
+  NotificationService,
+  sanitizeNotificationMetadata,
+} from "./notification.service";
 export type {
   CreateNotificationInput,
+  ListUserNotificationsInput,
   UpdateNotificationPreferenceInput,
 } from "./notification.service";
 export { OfficerManagementService } from "./officer.service";

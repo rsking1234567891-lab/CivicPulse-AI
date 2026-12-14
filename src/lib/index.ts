@@ -13,6 +13,24 @@ export {
   throwSafeAiUnavailableError,
 } from "./ai-api";
 export type { AiEndpointScope } from "./ai-api";
+export {
+  emptyMutationBodySchema,
+  enforceNotificationMutationRateLimit,
+  handleNotificationApiError,
+  NOTIFICATION_RATE_LIMITS,
+  notificationApiSuccess,
+  parseListNotificationsQuery,
+  parseNotificationJsonBody,
+  toPublicNotificationDto,
+  toPublicNotificationPreferenceDto,
+  updateNotificationPreferenceBodySchema,
+  validateNotificationIdParam,
+} from "./notifications-api";
+export type {
+  NotificationMutationScope,
+  PublicNotificationDto,
+  PublicNotificationPreferenceDto,
+} from "./notifications-api";
 export { clientEnv, getServerEnv, resetServerEnvCache } from "./env";
 export type { ServerEnv } from "./env";
 export {

@@ -19,6 +19,40 @@ const globalForDevEmail = globalThis as unknown as {
 
 const MAX_DEV_OUTBOX = 25;
 
+export interface SendSmtpEmailInput {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}
+
+export interface SmtpTransportInfo {
+  accepted?: unknown[];
+  rejected?: unknown[];
+  messageId?: string;
+}
+
+export type EmailTransportSender = (message: {
+  from: string;
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}) => Promise<SmtpTransportInfo>;
+
+export interface SendSmtpEmailOptions {
+  transport?: EmailTransportSender;
+  skipConfigCheck?: boolean;
+}
+
+export interface SendSmtpEmailResult {
+  attempted: boolean;
+  delivered: boolean;
+  provider: "smtp" | "none";
+  providerMessageId?: string;
+  errorCode?: string;
+}
+
 export interface SendAuthEmailInput {
   to: string;
   subject: string;
@@ -34,6 +68,109 @@ export interface SendAuthEmailResult {
   devOutboxId?: string;
 }
 
+export function isSmtpEmailConfigured(): boolean {
+  const env = getServerEnv();
+  return env.NOTIFICATION_EMAIL_PROVIDER === "smtp" && Boolean(env.SMTP_HOST?.trim());
+}
+
+export function sanitizeEmailErrorCode(error: unknown): string {
+  if (!error || typeof error !== "object") {
+    return "SMTP_SEND_FAILED";
+  }
+
+  const record = error as { code?: unknown; responseCode?: unknown };
+  const code = typeof record.code === "string" ? record.code.toUpperCase() : "";
+  const responseCode =
+    typeof record.responseCode === "number" ? record.responseCode : undefined;
+
+  if (code === "EAUTH" || responseCode === 535 || responseCode === 534) {
+    return "SMTP_AUTH_FAILED";
+  }
+  if (code === "ETIMEDOUT" || code === "ESOCKET" || code === "ECONNABORTED") {
+    return "SMTP_TIMEOUT";
+  }
+  if (code === "ECONNREFUSED" || code === "EHOSTUNREACH" || code === "ENOTFOUND") {
+    return "SMTP_CONNECTION_ERROR";
+  }
+  if (responseCode && responseCode >= 500) {
+    return "SMTP_REJECTED";
+  }
+  if (responseCode && responseCode >= 400) {
+    return "SMTP_TEMP_FAILURE";
+  }
+
+  return "SMTP_SEND_FAILED";
+}
+
+function sanitizeHeaderValue(value: string): string {
+  return value.replace(/[\r\n]+/g, " ").trim();
+}
+
+/**
+ * Reusable SMTP dispatch helper shared by authentication and notification emails.
+ * Never logs SMTP credentials, passwords, or raw provider error payloads.
+ */
+export async function sendSmtpEmail(
+  input: SendSmtpEmailInput,
+  options?: SendSmtpEmailOptions
+): Promise<SendSmtpEmailResult> {
+  const env = getServerEnv();
+  const configured = isSmtpEmailConfigured();
+
+  if (!configured && !(options?.transport && options.skipConfigCheck)) {
+    return {
+      attempted: false,
+      delivered: false,
+      provider: "none",
+      errorCode: "SMTP_UNCONFIGURED",
+    };
+  }
+
+  const sender: EmailTransportSender =
+    options?.transport ??
+    (async (message) => {
+      const transporter = nodemailer.createTransport({
+        host: env.SMTP_HOST,
+        port: env.SMTP_PORT,
+        secure: env.SMTP_PORT === 465,
+        auth:
+          env.SMTP_USER && env.SMTP_PASSWORD
+            ? { user: env.SMTP_USER, pass: env.SMTP_PASSWORD }
+            : undefined,
+      });
+      return transporter.sendMail(message);
+    });
+
+  try {
+    const info = await sender({
+      from: sanitizeHeaderValue(env.SMTP_FROM),
+      to: sanitizeHeaderValue(input.to),
+      subject: sanitizeHeaderValue(input.subject),
+      text: input.text,
+      html: input.html,
+    });
+
+    const accepted = Array.isArray(info.accepted) && info.accepted.length > 0;
+    return {
+      attempted: true,
+      delivered: accepted,
+      provider: "smtp",
+      providerMessageId:
+        typeof info.messageId === "string" ? info.messageId : undefined,
+      ...(accepted ? {} : { errorCode: "SMTP_REJECTED" }),
+    };
+  } catch (error) {
+    const errorCode = sanitizeEmailErrorCode(error);
+    emailLogger.warn("SMTP email dispatch failed", { errorCode });
+    return {
+      attempted: true,
+      delivered: false,
+      provider: "smtp",
+      errorCode,
+    };
+  }
+}
+
 /**
  * Dispatches an authentication email via SMTP when configured.
  * Never claims email delivery succeeded unless the SMTP server confirms acceptance.
@@ -44,33 +181,21 @@ export async function sendAuthEmail(
 ): Promise<SendAuthEmailResult> {
   const env = getServerEnv();
 
-  if (env.NOTIFICATION_EMAIL_PROVIDER === "smtp" && env.SMTP_HOST) {
-    const transporter = nodemailer.createTransport({
-      host: env.SMTP_HOST,
-      port: env.SMTP_PORT,
-      secure: env.SMTP_PORT === 465,
-      auth:
-        env.SMTP_USER && env.SMTP_PASSWORD
-          ? { user: env.SMTP_USER, pass: env.SMTP_PASSWORD }
-          : undefined,
-    });
-
-    const info = await transporter.sendMail({
-      from: env.SMTP_FROM,
+  if (isSmtpEmailConfigured()) {
+    const smtpResult = await sendSmtpEmail({
       to: input.to,
       subject: input.subject,
       text: input.text,
       html: input.html,
     });
 
-    const accepted = Array.isArray(info.accepted) && info.accepted.length > 0;
     emailLogger.info("Auth email SMTP dispatch attempted", {
       purpose: input.purpose,
-      delivered: accepted,
+      delivered: smtpResult.delivered,
     });
 
     return {
-      delivered: accepted,
+      delivered: smtpResult.delivered,
       provider: "smtp",
     };
   }
