@@ -36,6 +36,7 @@ export function getNavLinksForRole(role: UserRole): readonly RoleNavLink[] {
     case "SUPER_ADMIN":
       return [
         { label: "Super Admin", href: "/dashboard/super-admin", icon: "super-admin" },
+        { label: "Admin Management", href: "/dashboard/super-admin/admins", icon: "admin" },
         { label: "Admin Desk", href: "/dashboard/admin", icon: "dashboard" },
         { label: "Complaints", href: "/complaints", icon: "complaints" },
         { label: "Departments", href: "/admin/departments", icon: "departments" },
@@ -108,7 +109,9 @@ export function RoleNavigation({ role, currentPath }: RoleNavigationProps) {
         const isActive =
           !isHashLink &&
           (pathname === baseHref ||
-            (baseHref.startsWith("/admin/") && pathname.startsWith(`${baseHref}/`)));
+            ((baseHref.startsWith("/admin/") ||
+              baseHref === "/dashboard/super-admin/admins") &&
+              pathname.startsWith(`${baseHref}/`)));
 
         return (
           <Link

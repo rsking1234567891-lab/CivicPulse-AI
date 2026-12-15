@@ -1,3 +1,11 @@
+export { AdminManagementService } from "./admin-management.service";
+export type {
+  AdminActorContext,
+  AdminFilterParams,
+  CreateAdminInput,
+  SetAdminActiveStatusInput,
+  UpdateAdminInput,
+} from "./admin-management.service";
 export { AuthService } from "./auth.service";
 export type {
   LoginInput,

@@ -35,6 +35,7 @@ export function getNavbarItemsForRole(role: UserRole): readonly NavItem[] {
     case "SUPER_ADMIN":
       return [
         { label: "Super Admin", href: "/dashboard/super-admin" },
+        { label: "Admin Management", href: "/dashboard/super-admin/admins" },
         { label: "Departments", href: "/admin/departments" },
         { label: "Officers", href: "/admin/officers" },
         { label: "Audit Logs", href: "/admin/audit-logs" },

@@ -31,6 +31,20 @@ export type {
   PublicNotificationDto,
   PublicNotificationPreferenceDto,
 } from "./notifications-api";
+export {
+  ADMIN_API_RATE_LIMITS,
+  createAdminBodySchema,
+  enforceAdminManagementRateLimit,
+  handleSuperAdminApiError,
+  parseListAdminsQuery,
+  parseSuperAdminJsonBody,
+  setAdminActiveStatusBodySchema,
+  superAdminApiSuccess,
+  toPublicAdminDto,
+  updateAdminBodySchema,
+  validateAdminIdParam,
+} from "./super-admin-admins-api";
+export type { AdminApiRateLimitScope, PublicAdminDto } from "./super-admin-admins-api";
 export { clientEnv, getServerEnv, resetServerEnvCache } from "./env";
 export type { ServerEnv } from "./env";
 export {

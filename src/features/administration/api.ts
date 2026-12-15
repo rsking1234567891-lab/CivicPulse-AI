@@ -75,7 +75,7 @@ export function mapDetailsToFieldErrors(
   return map;
 }
 
-async function requestJson<T>(
+export async function requestJson<T>(
   url: string,
   init: RequestInit = {}
 ): Promise<{ data: T; pagination?: PaginationMeta }> {
@@ -136,7 +136,7 @@ async function requestJson<T>(
   };
 }
 
-function buildQueryString(params: Record<string, string | number | boolean | undefined>): string {
+export function buildQueryString(params: Record<string, string | number | boolean | undefined>): string {
   const sp = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== "") {
